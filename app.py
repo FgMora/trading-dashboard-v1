@@ -6,6 +6,7 @@ from plotly.subplots import make_subplots
 import datetime
 import json
 import os
+import time
 
 # Import internal modules
 import data_engine
@@ -13,7 +14,7 @@ import finance_logic
 
 # Page Config
 st.set_page_config(
-    page_title="Trading Dashboard V5.0",
+    page_title="Trading Dashboard V8.0",
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -50,8 +51,6 @@ DEFAULT_WATCHLISTS = {
     "Agricoltura": ["DE", "CNH", "ADM", "BG"]
 }
 
-DEFAULT_INDICATORS = ["RSI", "MACD"]
-
 # --- PERSISTENCE FUNCTIONS ---
 def load_watchlists():
     if os.path.exists(WATCHLIST_FILE):
@@ -66,80 +65,106 @@ def save_watchlists(wl_data):
     with open(WATCHLIST_FILE, "w") as f:
         json.dump(wl_data, f)
 
-# Initialize Session State
+# --- INITIALIZE SESSION STATE ---
 if 'portfolio' not in st.session_state:
     st.session_state.portfolio = pd.DataFrame(columns=['Ticker', 'Acq_Price', 'Quantity', 'Date', 'Type'])
 
 if 'watchlists' not in st.session_state:
     st.session_state.watchlists = load_watchlists()
 
+# Initialize Settings in Session State if not present
+if "active_indicators" not in st.session_state:
+    st.session_state.active_indicators = ["RSI", "MACD", "Bollinger Bands"]
+if "ma_fast" not in st.session_state: st.session_state.ma_fast = 20
+if "ma_medium" not in st.session_state: st.session_state.ma_medium = 50
+if "ma_slow" not in st.session_state: st.session_state.ma_slow = 200
+if "macd_fast" not in st.session_state: st.session_state.macd_fast = 12
+if "macd_slow" not in st.session_state: st.session_state.macd_slow = 26
+if "macd_signal" not in st.session_state: st.session_state.macd_signal = 9
+if "rsi_period" not in st.session_state: st.session_state.rsi_period = 14
+if "bb_period" not in st.session_state: st.session_state.bb_period = 20
+if "bb_std" not in st.session_state: st.session_state.bb_std = 2.0
+
 # --- SIDEBAR & NAVIGATION ---
 st.sidebar.title("Navigation")
 page = st.sidebar.radio("Go to", [
-    "Watchlist Analysis", 
+    "Dashboard / Watchlist", 
+    "Market Scanner",
     "Il Mio Portfolio", 
     "Bilanciamento & Momentum",
-    "Market Scanner",
     "Indici & Mercati",
-    "Cambi & Asset Class"
+    "Cambi & Asset Class",
+    "Settings"
 ])
 
 st.sidebar.markdown("---")
-with st.sidebar.expander("⚙️ Impostazioni App"):
-    active_indicators = st.multiselect(
-        "Indicatori Attivi", 
+st.sidebar.caption("Trading Dashboard V8.0")
+
+
+# --- PAGE: SETTINGS ---
+if page == "Settings":
+    st.title("⚙️ Impostazioni App")
+    
+    st.subheader("Indicatori Attivi")
+    st.session_state.active_indicators = st.multiselect(
+        "Seleziona Indicatori da visualizzare", 
         ["RSI", "MACD", "Bollinger Bands", "EMA 50", "EMA 200", "Stochastic", "Parabolic SAR"],
-        default=["RSI", "MACD", "Bollinger Bands"]
+        default=st.session_state.active_indicators,
+        key="widget_active_indicators"
     )
     
-    with st.sidebar.expander("Parametri Calcolo"):
-        st.caption("Exponential Moving Averages")
-        ma_fast = st.number_input("Fast EMA", value=20, min_value=1)
-        ma_medium = st.number_input("Medium EMA", value=50, min_value=1)
-        ma_slow = st.number_input("Slow EMA", value=200, min_value=1)
+    st.subheader("Parametri di Calcolo")
+    c1, c2 = st.columns(2)
+    
+    with c1:
+        st.write("MEDIE MOBILI (EMA)")
+        st.session_state.ma_fast = st.number_input("Fast EMA", value=st.session_state.ma_fast, min_value=1)
+        st.session_state.ma_medium = st.number_input("Medium EMA", value=st.session_state.ma_medium, min_value=1)
+        st.session_state.ma_slow = st.number_input("Slow EMA", value=st.session_state.ma_slow, min_value=1)
         
-        st.caption("MACD")
-        macd_fast = st.number_input("Fast Period", value=12, min_value=1)
-        macd_slow = st.number_input("Slow Period", value=26, min_value=1)
-        macd_signal = st.number_input("Signal Period", value=9, min_value=1)
-        
-        st.caption("RSI")
-        rsi_period = st.number_input("RSI Period", value=14, min_value=1)
-        
-        st.caption("Bollinger Bands")
-        bb_period = st.number_input("BB Period", value=20, min_value=1)
-        bb_std = st.number_input("BB Std Dev", value=2.0, min_value=0.1, step=0.1)
+        st.write("RSI")
+        st.session_state.rsi_period = st.number_input("RSI Period", value=st.session_state.rsi_period, min_value=1)
 
-# --- PAGE 1: WATCHLIST ANALYSIS ---
-if page == "Watchlist Analysis":
-    st.sidebar.header("Watchlist Config")
-    
-    # Watchlist Categories
-    categories = list(st.session_state.watchlists.keys())
-    category = st.sidebar.selectbox("Category", categories)
-    
-    # Dynamic Watchlist Management
-    current_tickers = st.session_state.watchlists[category]
-    
-    col_add1, col_add2 = st.sidebar.columns([0.7, 0.3])
-    new_ticker = col_add1.text_input("Add Ticker", placeholder="e.g. META").upper()
-    if col_add2.button("➕"):
-        if new_ticker and new_ticker not in current_tickers:
-            st.session_state.watchlists[category].append(new_ticker)
-            save_watchlists(st.session_state.watchlists)
-            st.success(f"Added {new_ticker}")
-            st.rerun()
+    with c2:
+        st.write("MACD")
+        st.session_state.macd_fast = st.number_input("Fast Period", value=st.session_state.macd_fast, min_value=1)
+        st.session_state.macd_slow = st.number_input("Slow Period", value=st.session_state.macd_slow, min_value=1)
+        st.session_state.macd_signal = st.number_input("Signal Period", value=st.session_state.macd_signal, min_value=1)
+        
+        st.write("BOLLINGER BANDS")
+        st.session_state.bb_period = st.number_input("BB Period", value=st.session_state.bb_period, min_value=1)
+        st.session_state.bb_std = st.number_input("BB Std Dev", value=st.session_state.bb_std, min_value=0.1, step=0.1)
 
-    selected_ticker = st.sidebar.selectbox("Select Ticker", current_tickers)
-    
-    # Time Frame
-    # Time Frame
-    period = st.sidebar.selectbox("Period", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=3)
-    
-    # Global Timeframe Selector (V5.1)
-    timeframe = st.sidebar.selectbox("Timeframe", ["1D", "1W", "1M"], index=0)
-    
-    # Map Timeframe to Interval & Annualization
+
+# --- PAGE: DASHBOARD / WATCHLIST ANALYSIS ---
+elif page == "Dashboard / Watchlist":
+    # Top Bar Controls
+    with st.container():
+        c1, c2, c3, c4, c5 = st.columns([2, 2, 1, 1, 1])
+        
+        # Watchlist Categories
+        categories = list(st.session_state.watchlists.keys())
+        category = c1.selectbox("Category", categories)
+        current_tickers = st.session_state.watchlists[category]
+        
+        # Ticker Select
+        selected_ticker = c2.selectbox("Ticker", current_tickers)
+        
+        # Timeframe
+        timeframe = c3.selectbox("Timeframe", ["1D", "1W", "1M"], index=0)
+        period = c4.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=3)
+        
+        # Add Ticker Popover
+        with c5.popover("Add Ticker"):
+             new_ticker = st.text_input("Ticker Symbol").upper()
+             if st.button("Add"):
+                if new_ticker and new_ticker not in st.session_state.watchlists[category]:
+                    st.session_state.watchlists[category].append(new_ticker)
+                    save_watchlists(st.session_state.watchlists)
+                    st.success(f"Added {new_ticker}")
+                    st.rerun()
+
+    # Map Timeframe
     if timeframe == "1D":
         interval = "1d"
         annual_factor = 252
@@ -155,14 +180,8 @@ if page == "Watchlist Analysis":
     
     # Currency setup
     base_currency = "EUR" if "EU" in category or ".MI" in selected_ticker or ".PA" in selected_ticker or ".DE" in selected_ticker else "USD"
-    convert_currency = False
-    if base_currency == "EUR":
-        convert_currency = st.sidebar.checkbox("Convert to USD", value=False)
-        currency_symbol = "$" if convert_currency else "€"
-    else:
-        currency_symbol = "$"
-
-    st.title(f"Analysis: {selected_ticker} 🚀")
+    
+    st.title(f"{selected_ticker} Analysis 🚀")
 
     # Fetch Data
     with st.spinner('Loading data...'):
@@ -174,11 +193,6 @@ if page == "Watchlist Analysis":
             st.error("Could not fetch price data.")
             st.stop()
             
-    if convert_currency and base_currency == "EUR":
-        conversion_rate_df = data_engine.get_exchange_rate(pair="EURUSD=X", period=period, interval=interval)
-        if not conversion_rate_df.empty:
-            df = finance_logic.convert_currency_data(df, conversion_rate_df)
-
     # --- FUNDAMENTALS ---
     st.subheader("📊 Fundamental Snapshot")
     f_col1, f_col2, f_col3, f_col4 = st.columns(4)
@@ -192,16 +206,12 @@ if page == "Watchlist Analysis":
         st.metric("Revenue Growth (YoY)", f"{rev_growth*100:.2f}%" if isinstance(rev_growth, float) else "N/A")
 
     # --- STATS ---
-    # --- STATS ---
     st.subheader("📈 Statistical Risk Metrics")
     volatility = finance_logic.calculate_volatility(df['Close'], window=annual_factor)
     sharpe = finance_logic.calculate_sharpe_ratio(df['Close'], window=annual_factor)
     s_col1, s_col2, s_col3 = st.columns(3)
     
-    # Dynamic Labels based on Timeframe
-    vol_label = "Annualized Volatility"
-    if timeframe != "1D":
-        vol_label = f"Volatility ({timeframe} Annualized)"
+    vol_label = f"Volatility ({timeframe} Annualized)" if timeframe != "1D" else "Annualized Volatility"
         
     with s_col1: st.metric(vol_label, f"{volatility*100:.2f}%")
     with s_col2: st.metric("Sharpe Ratio", f"{sharpe:.2f}")
@@ -210,10 +220,22 @@ if page == "Watchlist Analysis":
     # --- CHART WITH INDICATORS ---
     st.subheader("📉 Technical Analysis")
     
-    # Calculate Always-on Indicators (SMAs - using EMA func as requested/configured)
+    # Retrieve Params from Session State
+    ma_fast = st.session_state.ma_fast
+    ma_medium = st.session_state.ma_medium
+    ma_slow = st.session_state.ma_slow
+    rsi_period = st.session_state.rsi_period
+    macd_fast = st.session_state.macd_fast
+    macd_slow = st.session_state.macd_slow
+    macd_signal = st.session_state.macd_signal
+    bb_period = st.session_state.bb_period
+    bb_std = st.session_state.bb_std
+    active_indicators = st.session_state.active_indicators
+
+    # Calculate Always-on Indicators (SMAs)
     df[f'EMA_{ma_medium}'] = finance_logic.calculate_ema(df['Close'], ma_medium)
     df[f'EMA_{ma_slow}'] = finance_logic.calculate_ema(df['Close'], ma_slow)
-    if f'EMA_{ma_fast}' not in df.columns: # Calculate Fast if needed for strategy later, or just plotting
+    if f'EMA_{ma_fast}' not in df.columns: 
          df[f'EMA_{ma_fast}'] = finance_logic.calculate_ema(df['Close'], ma_fast)
     
     # Calculate Indicators based on selection
@@ -224,9 +246,9 @@ if page == "Watchlist Analysis":
         df = df.join(macd_data)
     if "Bollinger Bands" in active_indicators:
         df['BB_Upper'], df['BB_Lower'] = finance_logic.calculate_bollinger_bands(df['Close'], window=bb_period, num_std=bb_std)
-    if "EMA 50" in active_indicators: # Kept for backward compat in selector, but uses dynamic now? Let's use ma_medium
+    if "EMA 50" in active_indicators: # Using configured medium
         df['EMA_50'] = finance_logic.calculate_ema(df['Close'], ma_medium)
-    if "EMA 200" in active_indicators:
+    if "EMA 200" in active_indicators: # Using configured slow
         df['EMA_200'] = finance_logic.calculate_ema(df['Close'], ma_slow)
     if "Stochastic" in active_indicators:
         df['Stoch_K'], df['Stoch_D'] = finance_logic.calculate_stochastic(df)
@@ -239,19 +261,12 @@ if page == "Watchlist Analysis":
     subplot_titles = ["Price Action"]
     
     if "RSI" in active_indicators:
-        rows += 1
-        row_heights.append(0.2)
-        subplot_titles.append("RSI")
+        rows += 1; row_heights.append(0.2); subplot_titles.append("RSI")
     if "MACD" in active_indicators:
-        rows += 1
-        row_heights.append(0.2)
-        subplot_titles.append("MACD")
+        rows += 1; row_heights.append(0.2); subplot_titles.append("MACD")
     if "Stochastic" in active_indicators:
-        rows += 1
-        row_heights.append(0.2)
-        subplot_titles.append("Stochastic")
+        rows += 1; row_heights.append(0.2); subplot_titles.append("Stochastic")
         
-    # Normalize heights
     total_h = sum(row_heights)
     row_heights = [h/total_h for h in row_heights]
     
@@ -260,7 +275,7 @@ if page == "Watchlist Analysis":
     # Main Price Chart
     fig.add_trace(go.Candlestick(x=df.index, open=df['Open'], high=df['High'], low=df['Low'], close=df['Close'], name=selected_ticker), row=1, col=1)
     
-    # Always-on SMAs (Dynamic Labels)
+    # Always-on SMAs
     fig.add_trace(go.Scatter(x=df.index, y=df[f'EMA_{ma_medium}'], line=dict(color='orange', width=1), name=f'EMA {ma_medium}'), row=1, col=1)
     fig.add_trace(go.Scatter(x=df.index, y=df[f'EMA_{ma_slow}'], line=dict(color='blue', width=1), name=f'EMA {ma_slow}'), row=1, col=1)
     
@@ -299,10 +314,135 @@ if page == "Watchlist Analysis":
     fig.update_xaxes(rangeslider_visible=False)
     st.plotly_chart(fig, width='stretch')
 
-# --- PAGE 2: PORTFOLIO ---
+
+# --- PAGE: MARKET SCANNER ---
+elif page == "Market Scanner":
+    st.title("🛰️ Market Scanner & Trend")
+    
+    # Top Bar: Controls & Status
+    c_scan1, c_scan2, c_scan3 = st.columns([2, 1, 1])
+    scan_period = c_scan1.selectbox("Orizzonte Temporale Scanner", ["1mo", "3mo", "6mo", "1y"], index=1)
+    
+    update_time = datetime.datetime.now().strftime("%H:%M:%S")
+    c_scan3.markdown(f"**🕒 Last Updated:** `{update_time}`")
+    
+    # Gather Tickers
+    scan_tickers = []
+    for wl in st.session_state.watchlists.values():
+        scan_tickers.extend(wl)
+    scan_tickers.extend(st.session_state.portfolio['Ticker'].tolist())
+    scan_tickers = list(set(scan_tickers))
+    
+    if scan_tickers:
+        with st.spinner(f"Aggiornamento indicatori e trend per {len(scan_tickers)} asset..."):
+            # Fetch Data
+            scan_data = data_engine.get_data(scan_tickers, period=scan_period, interval="1d")
+            
+            scanner_rows = []
+            for ticker, df in scan_data.items():
+                if df.empty or len(df) < 30: continue
+                
+                # Calculations
+                # RSI
+                rsi = finance_logic.calculate_rsi(df['Close'], period=st.session_state.rsi_period)
+                
+                # MACD
+                macd_df = finance_logic.calculate_macd(df['Close'], fast=st.session_state.macd_fast, slow=st.session_state.macd_slow, signal=st.session_state.macd_signal)
+                
+                # MACD Logic
+                if len(macd_df) >= 15:
+                    m_line = macd_df['MACD']
+                    s_line = macd_df['MACD_Signal']
+                    h_line = macd_df['MACD_Hist']
+                    
+                    macd_bullish = all(m_line.iloc[-i] > s_line.iloc[-i] for i in range(1, 4))
+                    macd_hist_trend = h_line.tail(15).tolist() # For Bar Chart
+                else:
+                    macd_bullish = False
+                    macd_hist_trend = []
+                
+                # SMAs & Golden Cross
+                # Use configured MAs
+                real_sma_fast = df['Close'].rolling(window=st.session_state.ma_medium).mean()
+                real_sma_slow = df['Close'].rolling(window=st.session_state.ma_slow).mean()
+                
+                if len(real_sma_slow) > 0 and not pd.isna(real_sma_slow.iloc[-1]):
+                    golden_cross = real_sma_fast.iloc[-1] > real_sma_slow.iloc[-1]
+                else:
+                    golden_cross = False
+                    
+                # SAR
+                sar = finance_logic.calculate_parabolic_sar(df)
+                sar_status = "Bearish" if df['Close'].iloc[-1] < sar.iloc[-1] else "Bullish"
+                
+                # Sparklines
+                spark_lookback = 30
+                price_trend = df['Close'].tail(spark_lookback).tolist()
+                rsi_trend = rsi.tail(spark_lookback).tolist()
+                vol_trend = df['Volume'].tail(spark_lookback).tolist()
+                
+                scanner_rows.append({
+                    "Ticker": ticker,
+                    "Price": df['Close'].iloc[-1],
+                    "Trend (30D)": price_trend,
+                    "RSI": rsi.iloc[-1] if not pd.isna(rsi.iloc[-1]) else 0,
+                    "RSI Trend": rsi_trend,
+                    "MACD Hist": macd_hist_trend,
+                    "MACD Signal": "🟢" if macd_bullish else "🔴",
+                    "Golden Cross": "⭐" if golden_cross else "Running",
+                    "SAR Status": sar_status,
+                    "Volume": vol_trend
+                })
+                
+            scan_df = pd.DataFrame(scanner_rows)
+            
+            if not scan_df.empty:
+                st.dataframe(
+                    scan_df,
+                    column_config={
+                        "Ticker": st.column_config.TextColumn("Ticker", width="small"),
+                        "Price": st.column_config.NumberColumn("Price", format="%.2f"),
+                        "Trend (30D)": st.column_config.LineChartColumn(
+                            "Price Trend", y_min=0, y_max=None
+                        ),
+                        "RSI": st.column_config.NumberColumn("RSI", format="%.0f"),
+                        "RSI Trend": st.column_config.LineChartColumn(
+                            "RSI Trend", y_min=0, y_max=100
+                        ),
+                        "MACD Hist": st.column_config.BarChartColumn(
+                            "Momentum (MACD)", y_min=None, y_max=None
+                        ),
+                        "Volume": st.column_config.BarChartColumn(
+                            "Volume", y_min=0
+                        )
+                    },
+                    hide_index=True,
+                    use_container_width=True,
+                    height=650
+                )
+            else:
+                st.info("No sufficient data available.")
+
+    st.divider()
+    st.caption("🔍 **Legenda Tecnica**")
+    l1, l2, l3 = st.columns(3)
+    with l1:
+        st.markdown("**MACD**")
+        st.markdown("- **Barre**: Istogramma MACD (Distanza tra MACD e Signal). Barre sopra lo 0 indicano momentum positivo.")
+        st.markdown("- 🟢 / 🔴: Indica se la linea MACD è sopra (Bullish) o sotto (Bearish/Neutral) la Signal Line.")
+    with l2:
+        st.markdown("**Golden Cross**")
+        st.markdown("- ⭐: `SMA 50` > `SMA 200` (Trend Rialzista di Lungo Periodo).")
+        st.markdown("- **Running**: Medie non incrociate o trend non confermato.")
+    with l3:
+        st.markdown("**SAR & Trend**")
+        st.markdown("- **Bullish**: Prezzo sopra i punti SAR.")
+        st.markdown("- **Trend (30D)**: Andamento grafico ultimi 30 giorni.")
+
+
+# --- PAGE: PORTFOLIO ---
 elif page == "Il Mio Portfolio":
     st.title("💼 Il Mio Portfolio")
-    # Same portfolio logic as V4.0 (kept concise for brevity of this update, assuming no changes requested there except persistence which is session based)
     with st.expander("➕ Aggiungi Posizione", expanded=True):
         with st.form("portfolio_form"):
             c1, c2, c3, c4 = st.columns(4)
@@ -324,19 +464,19 @@ elif page == "Il Mio Portfolio":
         st.session_state.portfolio['Market_Value'] = st.session_state.portfolio['Current_Price'] * st.session_state.portfolio['Quantity']
         st.session_state.portfolio['Gain_Loss'] = st.session_state.portfolio['Market_Value'] - (st.session_state.portfolio['Acq_Price'] * st.session_state.portfolio['Quantity'])
         
-        st.dataframe(st.session_state.portfolio.style.format({'Acq_Price': '{:.2f}', 'Current_Price': '{:.2f}', 'Market_Value': '{:.2f}', 'Gain_Loss': '{:.2f}'}))
+        st.dataframe(st.session_state.portfolio.style.format({'Acq_Price': '{:.2f}', 'Current_Price': '{:.2f}', 'Market_Value': '{:.2f}', 'Gain_Loss': '{:.2f}'}), use_container_width=True)
         
         total_value = st.session_state.portfolio['Market_Value'].sum()
         total_gain = st.session_state.portfolio['Gain_Loss'].sum()
         c1, c2 = st.columns(2)
         c1.metric("Totale Portfolio", f"€{total_value:,.2f}")
         c2.metric("Total Gain/Loss", f"€{total_gain:,.2f}", delta=f"{(total_gain/total_value)*100:.2f}%" if total_value>0 else "0%")
-        st.plotly_chart(px.pie(st.session_state.portfolio, values='Market_Value', names='Ticker', title="Allocation"))
+        st.plotly_chart(px.pie(st.session_state.portfolio, values='Market_Value', names='Ticker', title="Allocation"), width='stretch')
 
-# --- PAGE 3: OPTIMIZATION ---
+
+# --- PAGE: OPTIMIZATION ---
 elif page == "Bilanciamento & Momentum":
     st.title("⚖️ Motore di Ottimizzazione")
-    # Retrieve all tickers from all watchlists + portfolio
     all_tickers = []
     for wl in st.session_state.watchlists.values():
         all_tickers.extend(wl)
@@ -348,117 +488,13 @@ elif page == "Bilanciamento & Momentum":
             hist_data = data_engine.get_data(all_tickers, period="3mo")
             mom_data = {t: finance_logic.calculate_momentum(df['Close']) for t, df in hist_data.items() if not df.empty}
             mom_df = pd.DataFrame(mom_data.items(), columns=['Ticker', 'Momentum']).sort_values('Momentum', ascending=False)
-            st.plotly_chart(px.bar(mom_df, x='Ticker', y='Momentum', color='Momentum', color_continuous_scale='Bluered_r', title="Top Momentum (50D)"))
+            st.plotly_chart(px.bar(mom_df, x='Ticker', y='Momentum', color='Momentum', color_continuous_scale='Bluered_r', title="Top Momentum (50D)"), width='stretch')
             
             st.subheader("Correlation Matrix")
-            st.plotly_chart(px.imshow(finance_logic.calculate_correlation_matrix(hist_data), text_auto=True, title="Risk Correlation"))
+            st.plotly_chart(px.imshow(finance_logic.calculate_correlation_matrix(hist_data), text_auto=True, title="Risk Correlation"), width='stretch')
 
-            st.plotly_chart(px.imshow(finance_logic.calculate_correlation_matrix(hist_data), text_auto=True, title="Risk Correlation"))
 
-# --- PAGE 4: MARKET SCANNER (V7.0) ---
-elif page == "Market Scanner":
-    st.title("🛰️ Market Scanner & Trend")
-    
-    # Controls
-    scan_period = st.sidebar.selectbox("Orizzonte Temporale Scanner", ["1mo", "3mo", "6mo", "1y"], index=1)
-    
-    # Gather Tickers
-    scan_tickers = []
-    for wl in st.session_state.watchlists.values():
-        scan_tickers.extend(wl)
-    scan_tickers.extend(st.session_state.portfolio['Ticker'].tolist())
-    scan_tickers = list(set(scan_tickers))
-    
-    if scan_tickers:
-        with st.spinner(f"Scanning {len(scan_tickers)} tickers..."):
-            # Fetch Data
-            scan_data = data_engine.get_data(scan_tickers, period=scan_period, interval="1d")
-            
-            scanner_rows = []
-            for ticker, df in scan_data.items():
-                if df.empty or len(df) < 30: continue
-                
-                # Calculations
-                # RSI
-                rsi = finance_logic.calculate_rsi(df['Close'], period=14)
-                
-                # MACD
-                macd_df = finance_logic.calculate_macd(df['Close'])
-                # MACD Status: Green if MACD > Signal for last 3 periods
-                if len(macd_df) >= 3:
-                    m_line = macd_df['MACD']
-                    s_line = macd_df['MACD_Signal']
-                    macd_bullish = all(m_line.iloc[-i] > s_line.iloc[-i] for i in range(1, 4))
-                else:
-                    macd_bullish = False
-                
-                # SMAs & Golden Cross
-                sma_50 = finance_logic.calculate_ema(df['Close'], 50) # Using EMA func as proxy for SMA/EMA general usage or strict SMA? Request said SMA 50 > SMA 200. I'll use simple rolling for strict SMA here or reuse existing func. 
-                # To be precise with "SMA", I should use rolling.mean, but user might be used to the EMA func I exposed. 
-                # I'll stick to rolling mean for "Golden Cross" accuracy if strictly requested, or just use EMa. 
-                # Let's use simple rolling for this specific check to be standard.
-                real_sma_50 = df['Close'].rolling(window=50).mean()
-                real_sma_200 = df['Close'].rolling(window=200).mean()
-                
-                if len(real_sma_200) > 0 and not pd.isna(real_sma_200.iloc[-1]):
-                    golden_cross = real_sma_50.iloc[-1] > real_sma_200.iloc[-1]
-                else:
-                    golden_cross = False
-                    
-                # SAR
-                sar = finance_logic.calculate_parabolic_sar(df)
-                sar_status = "Bearish" if df['Close'].iloc[-1] < sar.iloc[-1] else "Bullish"
-                
-                # Sparklines Data (Lists) - Last 30 points typically good for sparklines
-                spark_lookback = 30
-                # If period is 1mo (approx 20-22 days), take all.
-                
-                price_trend = df['Close'].tail(spark_lookback).tolist()
-                rsi_trend = rsi.tail(spark_lookback).tolist()
-                vol_trend = df['Volume'].tail(spark_lookback).tolist()
-                
-                scanner_rows.append({
-                    "Ticker": ticker,
-                    "Price": df['Close'].iloc[-1],
-                    "Trend (30D)": price_trend,
-                    "RSI (14)": rsi.iloc[-1] if not pd.isna(rsi.iloc[-1]) else 0,
-                    "RSI Trend": rsi_trend,
-                    "MACD Cross": "🟢" if macd_bullish else "🔴",
-                    "Golden Cross": "⭐" if golden_cross else "Running",
-                    "SAR Status": sar_status,
-                    "Volume Trend": vol_trend
-                })
-                
-            scan_df = pd.DataFrame(scanner_rows)
-            
-            if not scan_df.empty:
-                st.dataframe(
-                    scan_df,
-                    column_config={
-                        "Ticker": st.column_config.TextColumn("Ticker", width="small"),
-                        "Price": st.column_config.NumberColumn("Price", format="%.2f"),
-                        "Trend (30D)": st.column_config.LineChartColumn(
-                            "Price Trend",
-                            y_min=0, y_max=None # Auto scale
-                        ),
-                        "RSI (14)": st.column_config.NumberColumn("RSI", format="%.1f"),
-                        "RSI Trend": st.column_config.LineChartColumn(
-                            "RSI Trend",
-                            y_min=0, y_max=100
-                        ),
-                        "Volume Trend": st.column_config.BarChartColumn(
-                            "Volume",
-                            y_min=0
-                        )
-                    },
-                    hide_index=True,
-                    use_container_width=True,
-                    height=600
-                )
-            else:
-                st.info("No sufficient data found for the scanner.")
-
-# --- PAGE 4: INDICI & MERCATI ---
+# --- PAGE: GLOBAL MARKETS ---
 elif page == "Indici & Mercati":
     st.title("🌍 Global Markets Overview")
     indices = {
@@ -471,7 +507,6 @@ elif page == "Indici & Mercati":
     with st.spinner("Fetching global indices..."):
         data = data_engine.get_data(list(indices.values()), period="5d")
     
-    # Display in a grid
     cols = st.columns(3)
     for i, (name, ticker) in enumerate(indices.items()):
         with cols[i % 3]:
@@ -486,7 +521,8 @@ elif page == "Indici & Mercati":
             else:
                 st.warning(f"{name}: No Data")
 
-# --- PAGE 5: CAMBI & ASSET CLASS ---
+
+# --- PAGE: FOREX ---
 elif page == "Cambi & Asset Class":
     st.title("💱 Forex, Crypto & Commodities")
     assets = {
