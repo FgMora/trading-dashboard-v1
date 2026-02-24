@@ -199,3 +199,26 @@ def calculate_parabolic_sar(df, af=0.02, max_af=0.2):
                     af_val = min(af_val + af, max_af)
                     
     return psar
+
+def calculate_anchored_vwap(df, start_date):
+    """
+    Calculates Anchored VWAP starting from a specific date.
+    Formula: Cumulative(Price * Volume) / Cumulative(Volume) from anchor point.
+    """
+    # Filter data from start_date
+    mask = df.index >= pd.Timestamp(start_date)
+    vwap_df = df.loc[mask].copy()
+    
+    if vwap_df.empty:
+        return pd.Series(dtype=float)
+        
+    vwap_df['PV'] = vwap_df['Close'] * vwap_df['Volume']
+    vwap_df['Cum_PV'] = vwap_df['PV'].cumsum()
+    vwap_df['Cum_Vol'] = vwap_df['Volume'].cumsum()
+    
+    vwap_df['Anchored_VWAP'] = vwap_df['Cum_PV'] / vwap_df['Cum_Vol']
+    
+    # Reindex to match original df size (fill NaN for dates before anchor)
+    full_series = vwap_df['Anchored_VWAP'].reindex(df.index)
+    
+    return full_series
