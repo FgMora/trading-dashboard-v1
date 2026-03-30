@@ -53,10 +53,16 @@ def calculate_fair_value(ticker, force_refresh=False):
                 
     # Fetch from yfinance
     try:
+        # Check if we have internet by attempting a quick low-timeout call or check info in cache
+        # If we are in this block, we need to fetch. 
+        # But if the user is offline, yf.Ticker(ticker).info will hang or fail.
         t = yf.Ticker(ticker)
         info = t.info
     except Exception as e:
         print(f"Error fetching fundamental data for {ticker}: {e}")
+        # If fetch fails, try to use whatever we have in cache even if expired
+        if ticker in cache:
+            return cache[ticker].get("fair_values", {})
         return {}
         
     if not info:
@@ -129,6 +135,41 @@ def calculate_fair_value(ticker, force_refresh=False):
         print(f"Error calculating DCF for {ticker}: {e}")
         estimates["DCF"] = None
 
+    # 4. Peter Lynch Model: EPS * (Growth_Rate * 100) or using PEG
+    try:
+        eps = info.get("forwardEps") or info.get("trailingEps")
+        # Growth expected (using revenue as proxy or PEG implied growth)
+        growth_rate_pct = (info.get("revenueGrowth") or info.get("earningsGrowth") or 0.05) * 100
+        
+        if eps is not None and eps > 0 and growth_rate_pct > 0:
+            lynch_val = eps * growth_rate_pct
+            estimates["Peter Lynch"] = round(lynch_val, 2)
+            valid_estimates.append(lynch_val)
+        else:
+            estimates["Peter Lynch"] = None
+    except Exception as e:
+        print(f"Error calculating Peter Lynch for {ticker}: {e}")
+        estimates["Peter Lynch"] = None
+
+    # 5. Price to Sales (P/S) Model
+    try:
+        revenue = info.get("totalRevenue")
+        shares = info.get("sharesOutstanding") or info.get("impliedSharesOutstanding")
+        
+        if revenue is not None and shares is not None and revenue > 0 and shares > 0:
+            sales_per_share = revenue / shares
+            # Fetch historical P/S if available, otherwise assume a conservative multiple (e.g. 2.0x for broad market)
+            ps_multiple = info.get("priceToSalesTrailing12Months") or 2.0
+            
+            ps_val = sales_per_share * ps_multiple
+            estimates["Multiples (P/S)"] = round(ps_val, 2)
+            valid_estimates.append(ps_val)
+        else:
+            estimates["Multiples (P/S)"] = None
+    except Exception as e:
+        print(f"Error calculating P/S Model for {ticker}: {e}")
+        estimates["Multiples (P/S)"] = None
+
     # Calculate Arithmetic Mean
     if valid_estimates:
         mean_fv = sum(valid_estimates) / len(valid_estimates)
@@ -173,6 +214,16 @@ def calculate_historical_fair_value(ticker, force_refresh=False):
         info = t.info
     except Exception as e:
         print(f"Error fetching historical fundamental data for {ticker}: {e}")
+        # If fetch fails but we have a file, the cache check at the beginning already handled it.
+        # If it reached here, it means cache file was missing or expired but we failed to fetch.
+        # Fallback to loading existing cache even if expired if fetch fails
+        if os.path.exists(cache_file):
+             try:
+                df = pd.read_json(cache_file)
+                if 'Date' in df.columns:
+                    df['Date'] = pd.to_datetime(df['Date'])
+                    return df
+             except: pass
         return pd.DataFrame()
         
     if q_fin.empty or q_bs.empty:
@@ -184,6 +235,8 @@ def calculate_historical_fair_value(ticker, force_refresh=False):
     graham_list = []
     multiples_list = []
     dcf_list = []
+    lynch_list = []
+    ps_list = []
     fv_list = []
     
     # Intersect available columns (dates)
@@ -246,11 +299,32 @@ def calculate_historical_fair_value(ticker, force_refresh=False):
                     estimates.append(dcf_val)
             dcf_list.append(dcf_val)
             
+            # Peter Lynch Model
+            lynch_val = None
+            if eps_ann and eps_ann > 0:
+                growth_proxy = 5.0 # Assuming constant 5% proxy in history
+                lynch_val = eps_ann * growth_proxy
+                estimates.append(lynch_val)
+            lynch_list.append(lynch_val)
+            
+            # P/S Multiple
+            ps_val = None
+            if 'Total Revenue' in q_fin.index and d in q_fin.columns:
+                rev_q = q_fin.loc['Total Revenue', d]
+                rev_ann = rev_q * 4 if rev_q and not pd.isna(rev_q) else None
+                if rev_ann and rev_ann > 0 and shares and shares > 0:
+                    ps_multiplier = 2.0 # Standard proxy multiple
+                    ps_val = (rev_ann / shares) * ps_multiplier
+                    estimates.append(ps_val)
+            ps_list.append(ps_val)
+            
         except Exception as e:
             print(f"Error calculating step {d}: {e}")
             graham_list.append(None)
             multiples_list.append(None)
             dcf_list.append(None)
+            lynch_list.append(None)
+            ps_list.append(None)
 
         mean_fv = sum(estimates) / len(estimates) if estimates else None
         dates.append(d)
@@ -261,6 +335,8 @@ def calculate_historical_fair_value(ticker, force_refresh=False):
         'Graham Number': graham_list,
         'Multiples (P/E)': multiples_list,
         'DCF': dcf_list,
+        'Peter Lynch': lynch_list,
+        'Multiples (P/S)': ps_list,
         'Historical_FV': fv_list
     })
     

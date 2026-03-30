@@ -1,0 +1,85 @@
+Riepilogo delle Funzionalità e degli Asset (Trading Dashboard V26.0)
+=====================================================================
+
+1. Indici, Singoli Titoli e Forex (Hardcoded & Default)
+-------------------------------------------------------
+Il nuovo Demone Globale scarica costantemente questi asset, unendoli alle tue watchlists personalizzate.
+
+* Macro e Indici Globali:
+  - ^GSPC (S&P 500)
+  - ^IXIC (NASDAQ Composite)
+* Materie Prime e Forex:
+  - GC=F (Oro / Gold Futures)
+  - CL=F (Petrolio / Crude Oil Futures)
+  - EURUSD=X (Tasso di cambio Euro/Dollaro)
+  - BTC-USD (Bitcoin)
+* Watchlist di Default Pre-Caricate:
+  - Tech NASDAQ: AAPL, MSFT, GOOGL, NVDA, TSLA
+  - Lusso EU: MC.PA, KER.PA, RMS.PA, RACE.MI
+  - Banking US: JPM, BAC, WFC, C
+  - Banking EU: ISP.MI, UCG.MI, BNP.PA, DBK.DE
+  - Agricoltura: DE, CNH, ADM, BG
+
+
+2. Strumenti di Analisi Tecnica e Indicatori (finance_logic.py)
+---------------------------------------------------------------
+Sul grafico V10.0 super-fluido hai a disposizione vari indicatori sovrapponibili a piacimento:
+
+* RSI (Relative Strength Index) - Calcolo momentum classico.
+* MACD (Moving Average Convergence Divergence) - Include Linea MACD, Signal Line e Istogramma.
+* Bollinger Bands - Permette di identificare volatilità e compressione dei prezzi.
+* EMA (Exponential Moving Average) - Configurazione a 3 bande (Veloce, Media, Lenta - es. EMA 50, EMA 200).
+* Stochastic Oscillator - Comprende calcolo delle linee %K e %D.
+* Parabolic SAR (Stop And Reverse) - Identificazione dei trailing stop e inversioni di trend.
+* Anchored VWAP - VWAP ancorato ad una data specifica selezionabile dal calendario UI.
+
+
+3. Scanner di Pattern Candlestick (Manuale 100% Python)
+-------------------------------------------------------
+Scanner programmatico di Price Action nativo, implementato scavalcando librerie esterne:
+
+* Forte Inversione: Bullish Engulfing, Bearish Engulfing
+* Rejection/Wicks: Hammer, Shooting Star
+* Pattern a Tre Candele: Morning Star, Evening Star
+* Pattern Avanzati: Inside Bar (Harami), Piercing Line, Dark Cloud Cover
+
+
+4. Modelli di Valutazione "Fair Value" (valuation_engine.py)
+------------------------------------------------------------
+Il motore di valutazione stima ed espone il "prezzo giusto" utilizzando una media di 5 modelli, integrati anche a livello storico sul grafico:
+
+1. Graham Number: Approccio difensivo basato su EPS e Book Value.
+2. Multipli (P/E base): Stima basata sugli utili futuri moltiplicati per il P/E corrente.
+3. Simplified DCF (Discounted Cash Flow): Proiezione a 5 anni del Free Cash Flow e stima del Terminal Value calcolando un tasso di sconto (9%).
+4. Peter Lynch Model: Calcolo "Fair" che premia la crescita degli utili correlando la stima di EPS e Revenue Growth.
+5. Multipli P/S (Price/Sales): Ideale per aziende senza EPS positivi, basato sul fatturato e le azioni in circolazione.
+
+
+5. Metriche Quantitative e Analisi del Rischio
+----------------------------------------------
+Il cruscotto estrae metriche statiche o calcola serie temporali vettoriali:
+
+* Rendimento e Rischio:
+  - Volatilità Annualizzata (volatility)
+  - Sharpe Ratio (rapporto rendimento/rischio)
+  - Matrice di Correlazione (per valutare la diversificazione del portafoglio)
+  - Beta vs. S&P500 (esposto sui fondamentali)
+
+* Risk Calculator Integrato (UI):
+  - Si inseriscono Entry, Stop Loss e Take profit e restituisce R:R Ratio. 
+  - Gestisce il Sizing della posizione allocando % fisse di rischio su un Capitale specificato.
+
+* Fondamentali Mostrati UI:
+  - P/E Ratio, Debt/Equity, Market Cap, Free Cash Flow, Revenue Growth (Trimestrale e Annuale).
+  - Supporto grafici a barre per il trend Revenue vs Net Income.
+  - Target Price previsti dalla media degli Analisti Wall Street.
+
+
+6. Drawing Tools e Livelli UI Persistenti (levels.json)
+-------------------------------------------------------
+Tutte le modifiche visive che fai sul grafico per studiare un titolo vengono salvate e recuperate grazie all'architettura a Livelli:
+
+* Simple Levels: Supporti e resistenze orizzontali gialle.
+* Fibonacci Retracement: Ritracciamento disegnato indicando a mano Swing High e Swing Low.
+* Supply / Demand Zones: Rettangoli evidenziati per blocchi di fornitura/liquidità.
+* Conversione Valutaria: Modulo built-in per allineare chart denominati in Euro ai controvalori Dollaro (o viceversa) prima dei calcoli di portafoglio.

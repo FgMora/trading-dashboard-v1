@@ -222,3 +222,80 @@ def calculate_anchored_vwap(df, start_date):
     full_series = vwap_df['Anchored_VWAP'].reindex(df.index)
     
     return full_series
+
+def scan_patterns(df):
+    """
+    Vectorized algorithmic scanner for classical Candlestick Patterns.
+    Adds boolean columns to the DataFrame for each detected pattern.
+    """
+    if df.empty or len(df) < 2:
+        for p in ['Bull_Engulfing', 'Bear_Engulfing', 'Hammer', 'Shooting_Star']:
+            df[p] = False
+        return df
+
+    # --- Engulfing Patterns ---
+    prev_close = df['Close'].shift(1)
+    prev_open = df['Open'].shift(1)
+    
+    df['Bull_Engulfing'] = (prev_close < prev_open) & \
+                           (df['Close'] > df['Open']) & \
+                           (df['Close'] >= prev_open) & \
+                           (df['Open'] <= prev_close)
+
+    df['Bear_Engulfing'] = (prev_close > prev_open) & \
+                           (df['Close'] < df['Open']) & \
+                           (df['Close'] <= prev_open) & \
+                           (df['Open'] >= prev_close)
+                           
+    # --- Hammer & Shooting Star (Rejection Patterns) ---
+    body = abs(df['Close'] - df['Open'])
+    lower_wick = df[['Open', 'Close']].min(axis=1) - df['Low']
+    upper_wick = df['High'] - df[['Open', 'Close']].max(axis=1)
+    
+    # Hammer: small body, long lower wick (>= 2x body), short upper wick
+    df['Hammer'] = (lower_wick > 2 * body) & \
+                   (upper_wick < body) & \
+                   (body > 0) # Require some body
+                   
+    # Shooting Star: small body, long upper wick (>= 2x body), short lower wick
+    df['Shooting_Star'] = (upper_wick > 2 * body) & \
+                          (lower_wick < body) & \
+                          (body > 0)
+
+    # --- Manual Advanced Patterns (Replacing pandas-ta for robustness) ---
+    midpoint_prev = (prev_open + prev_close) / 2
+    
+    # 1. Inside Bar
+    df['Inside_Bar'] = ((df['High'] <= df['High'].shift(1)) & (df['Low'] >= df['Low'].shift(1))).astype(int)
+    
+    # 2. Piercing Line
+    df['Piercing'] = ((prev_close < prev_open) & 
+                      (df['Open'] < df['Low'].shift(1)) & 
+                      (df['Close'] > midpoint_prev)).astype(int)
+    
+    # 3. Dark Cloud Cover
+    df['Dark_Cloud'] = ((prev_close > prev_open) & 
+                        (df['Open'] > df['High'].shift(1)) & 
+                        (df['Close'] < midpoint_prev)).astype(int)
+    
+    # 4. Morning Star (Simplified 3-bar)
+    p2_close = df['Close'].shift(2)
+    p2_open = df['Open'].shift(2)
+    p2_mid = (p2_open + p2_close) / 2
+    df['Morning_Star'] = ((p2_close < p2_open) & 
+                          (prev_close < p2_close) & 
+                          (df['Close'] > p2_mid)).astype(int)
+    
+    # 5. Evening Star (Simplified 3-bar)
+    df['Evening_Star'] = ((p2_close > p2_open) & 
+                          (prev_close > p2_close) & 
+                          (df['Close'] < p2_mid)).astype(int)
+
+    # Fill NaN from shift() with False/0
+    df[['Bull_Engulfing', 'Bear_Engulfing', 'Hammer', 'Shooting_Star']] = \
+        df[['Bull_Engulfing', 'Bear_Engulfing', 'Hammer', 'Shooting_Star']].fillna(False)
+        
+    pattern_cols = ['Morning_Star', 'Evening_Star', 'Inside_Bar', 'Piercing', 'Dark_Cloud']
+    df[pattern_cols] = df[pattern_cols].fillna(0)
+        
+    return df
