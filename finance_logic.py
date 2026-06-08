@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+import math
 
 def calculate_rsi(series, period=14):
     """
@@ -298,4 +299,24 @@ def scan_patterns(df):
     pattern_cols = ['Morning_Star', 'Evening_Star', 'Inside_Bar', 'Piercing', 'Dark_Cloud']
     df[pattern_cols] = df[pattern_cols].fillna(0)
         
+        
     return df
+
+def calculate_position_size(capital, risk_pct, entry_price, stop_loss):
+    """
+    Calculates the exact position size based on risk parameters.
+    Returns: (shares_to_buy, cost_of_trade)
+    """
+    if entry_price <= stop_loss or capital <= 0 or risk_pct <= 0:
+        return 0, 0.0
+        
+    risk_amount = capital * (risk_pct / 100.0)
+    risk_per_share = entry_price - stop_loss
+    
+    if risk_per_share <= 0:
+        return 0, 0.0
+        
+    shares_to_buy = math.floor(risk_amount / risk_per_share)
+    cost_of_trade = shares_to_buy * entry_price
+    
+    return shares_to_buy, cost_of_trade

@@ -195,48 +195,69 @@ def sync_all_data(watchlists, portfolios, indices_dict, progress_callback=None):
 
 def background_sync_worker():
     """
-    Background worker that updates cached files older than 15 minutes.
+    Background worker that updates cached files older than the user-defined auto-refresh minutes.
+    Reads global settings dynamically on each iteration.
     """
     import time
     
+    SETTINGS_FILE = "settings.json"
+    
+    last_sync_time = 0
+    
     while True:
         try:
-            current_tickers = get_master_ticker_list()
-            for ticker in current_tickers:
-                safe_ticker = ticker.replace("^", "__").replace("=", "___")
-                filepath_prices = os.path.join(CACHE_DIR, f"{safe_ticker}_prices.csv")
-                filepath_fundamentals = os.path.join(CACHE_DIR, f"{safe_ticker}_fundamentals.json")
+            # Posi the default
+            refresh_minutes = 15
+            if os.path.exists(SETTINGS_FILE):
+                try:
+                    with open(SETTINGS_FILE, "r") as f:
+                        s = json.load(f)
+                        refresh_minutes = s.get("auto_refresh_minutes", 15)
+                except Exception:
+                    pass
+            
+            current_time = time.time()
+            
+            # Check if interval elapsed
+            if current_time - last_sync_time >= refresh_minutes * 60:
+                current_tickers = get_master_ticker_list()
+                for ticker in current_tickers:
+                    safe_ticker = ticker.replace("^", "__").replace("=", "___")
+                    filepath_prices = os.path.join(CACHE_DIR, f"{safe_ticker}_prices.csv")
+                    filepath_fundamentals = os.path.join(CACHE_DIR, f"{safe_ticker}_fundamentals.json")
+                    
+                    # Aggiorna Prezzi (se vecchio di refresh_minutes o inesistente)
+                    if not os.path.exists(filepath_prices) or (time.time() - os.path.getmtime(filepath_prices) > refresh_minutes * 60):
+                        try:
+                            df = yf.download(ticker, period="5y", interval="1d", progress=False)
+                            if not df.empty:
+                                if isinstance(df.columns, pd.MultiIndex):
+                                    if ticker in df.columns.get_level_values(0):
+                                        df.columns = df.columns.get_level_values(1)
+                                    else:
+                                        df.columns = df.columns.get_level_values(0)
+                                df = df.loc[:, ~df.columns.duplicated()]
+                                df.to_csv(filepath_prices)
+                        except Exception:
+                            pass
+                    
+                    # Aggiorna Fondamentali e Bilanci (se vecchi di 24 ore o inesistenti)
+                    if not os.path.exists(filepath_fundamentals) or (time.time() - os.path.getmtime(filepath_fundamentals) > 86400):
+                        try:
+                            t = yf.Ticker(ticker)
+                            info = t.info
+                            with open(filepath_fundamentals, "w") as f:
+                                json.dump({"info": info}, f)
+                        except Exception:
+                            pass
                 
-                # Aggiorna Prezzi (se vecchio di 15 min o inesistente)
-                if not os.path.exists(filepath_prices) or (time.time() - os.path.getmtime(filepath_prices) > 15 * 60):
-                    try:
-                        df = yf.download(ticker, period="5y", interval="1d", progress=False)
-                        if not df.empty:
-                            if isinstance(df.columns, pd.MultiIndex):
-                                if ticker in df.columns.get_level_values(0):
-                                    df.columns = df.columns.get_level_values(1)
-                                else:
-                                    df.columns = df.columns.get_level_values(0)
-                            df = df.loc[:, ~df.columns.duplicated()]
-                            df.to_csv(filepath_prices)
-                    except Exception:
-                        pass
-                
-                # Aggiorna Fondamentali e Bilanci (se vecchi di 24 ore o inesistenti)
-                if not os.path.exists(filepath_fundamentals) or (time.time() - os.path.getmtime(filepath_fundamentals) > 86400):
-                    try:
-                        t = yf.Ticker(ticker)
-                        info = t.info
-                        with open(filepath_fundamentals, "w") as f:
-                            json.dump({"info": info}, f)
-                    except Exception:
-                        pass
-                        
+                last_sync_time = time.time()
+                            
         except Exception:
             pass
             
-        # Wait 5 minutes before next full scan
-        time.sleep(5 * 60)
+        # Wait a short burst before next settings check
+        time.sleep(10)
 
 def get_exchange_rate(pair="EURUSD=X", period="1y", interval="1d"):
     """

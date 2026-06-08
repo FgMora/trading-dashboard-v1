@@ -1,0 +1,27 @@
+source venv/bin/activate
+
+python app.py                      
+pkill -f app.py
+
+# --- GIT WORKFLOW RAPIDO ---
+# 1. Seleziona tutti i nuovi file
+git add .
+
+# 2. Crea il "pacchetto" dell'aggiornamento con un messaggio descrittivo
+git commit -m "Aggiornamento Trading Dashboard: V17 antigravity" 
+
+# 3. Spedisci tutto su GitHub
+git push
+
+# --- RICREARE L'AMBIENTE VIRTUALE (VENV) ---
+# 1. Esporta le librerie attuali (sul PC/cartella di origine):
+# pip freeze > requirements.txt
+#
+# 2. Crea un nuovo venv (sul PC/cartella di destinazione):
+# python3 -m venv venv
+#
+# 3. Attiva il nuovo venv:
+# source venv/bin/activate
+#
+# 4. Installa le librerie dal file requirements.txt:
+# pip install -r requirements.txt

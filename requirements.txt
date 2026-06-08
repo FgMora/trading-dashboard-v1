@@ -5,3 +5,4 @@ plotly
 scipy
 numpy
 openpyxl
+streamlit-autorefresh

@@ -83,3 +83,13 @@ Tutte le modifiche visive che fai sul grafico per studiare un titolo vengono sal
 * Fibonacci Retracement: Ritracciamento disegnato indicando a mano Swing High e Swing Low.
 * Supply / Demand Zones: Rettangoli evidenziati per blocchi di fornitura/liquidità.
 * Conversione Valutaria: Modulo built-in per allineare chart denominati in Euro ai controvalori Dollaro (o viceversa) prima dei calcoli di portafoglio.
+
+7. Piattaforma Modulare di Backtesting e Strategie (strategy_engine.py)
+------------------------------------------------------------------------
+Un core matematico puro (completamente disaccoppiato dall'interfaccia UI) che consente di definire ed eseguire strategie custom tramite classi Object-Oriented.
+
+* Architettura Modulare (`BaseStrategy`): Puoi aggiungere quante strategie desideri semplicemente estendendo la classe base. Ogni strategia implementa:
+  - `prepare_data`: Iniezione di indicatori vettorializzati nel DataFrame usando esclusivamente formule native `pandas` (es. RSI, MACD_Hist, Vol_SMA).
+  - `generate_signals`: Calcolo vettoriale dei trigger (Setup, Conferma, uscita d'emergenza) e produzione di una colonna `Buy_Signal`.
+* Motore Vettoriale/Iterativo (`run_backtest`): Simula il trading sul lungo periodo applicando commissioni. Esegue uscite su stop loss stretto e uscite di emergenza (es. RSI Overbought in combinazione con candlestick ribassiste). Calcola e restituisce metriche vitali come Equity Curve globale, Log Operazioni, PnL assoluto e Win Rate.
+* Strategia Pre-Caricata ("Test 01" / Tripla Confluenza): Intersezione di price action in discesa col target temporale (Fair Value & Livelli Fibonacci), l'insorgere di candele d'inversione positive (Hammer, Engulfing) e conferme basate su massimi di volumi e momentaneo MACD ascendente.

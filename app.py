@@ -12,7 +12,28 @@ import time
 import data_engine
 import finance_logic
 import valuation_engine
+import strategy_engine as se
 import threading
+from streamlit_autorefresh import st_autorefresh
+
+# --- SETTINGS PERSISTENCE ---
+SETTINGS_FILE = "settings.json"
+def load_settings():
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r") as f:
+                return json.load(f)
+        except:
+            pass
+    return {"auto_refresh_minutes": 15}
+
+def save_settings(settings_data):
+    with open(SETTINGS_FILE, "w") as f:
+        json.dump(settings_data, f)
+
+# Load global settings
+global_settings = load_settings()
+refresh_minutes = global_settings.get("auto_refresh_minutes", 15)
 
 # Page Config
 st.set_page_config(
@@ -20,6 +41,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# Start Auto Refresh based on user setting
+st_autorefresh(interval=refresh_minutes * 60 * 1000, key="global_refresh")
 
 # --- BACKGROUND SYNC DAEMON ---
 @st.cache_resource
@@ -118,7 +142,27 @@ DEFAULT_WATCHLISTS = {
     "Banking EU": ["ISP.MI", "UCG.MI", "BNP.PA", "DBK.DE"],
     "Agricoltura": ["DE", "CNH", "ADM", "BG"]
 }
-DEFAULT_PORTFOLIOS = {"Real": {"Fineco": [], "Trade Republic": []}, "Virtual": {"Test Portfolio": []}}
+DEFAULT_PORTFOLIOS = {
+  "Real_Portfolios": {
+    "Main_Account": {
+      "Descrizione": "Portafoglio reale per tracking manuale",
+      "Open_Positions": {},
+      "Closed_Trades": []
+    }
+  },
+  "Virtual_Portfolios": {
+    "Algo_Strategia_Test_01": {
+      "Settings": {
+        "Initial_Capital": 10000.0,
+        "Current_Cash": 10000.0,
+        "Currency": "USD",
+        "Max_Risk_Per_Trade_Pct": 1.0
+      },
+      "Open_Positions": {},
+      "Closed_Trades": []
+    }
+  }
+}
 
 # --- PERSISTENCE FUNCTIONS ---
 def load_watchlists():
@@ -151,7 +195,10 @@ def load_portfolios():
     if os.path.exists(PORTFOLIOS_FILE):
         try:
             with open(PORTFOLIOS_FILE, "r") as f:
-                return json.load(f)
+                data = json.load(f)
+                if "Real" in data or "Virtual" in data:
+                    return DEFAULT_PORTFOLIOS
+                return data
         except:
             return DEFAULT_PORTFOLIOS
     return DEFAULT_PORTFOLIOS
@@ -220,7 +267,7 @@ page = st.sidebar.radio("Go to", [
     "Watchlist", 
     "Market Scanner",
     "Portfolio",
-    "Cloud Sync ☁️"
+    "⚙️ Impostazioni Globali"
 ])
 st.sidebar.markdown("---")
 st.sidebar.caption("Trading Dashboard V8.2")
@@ -327,7 +374,7 @@ elif page == "Watchlist":
     # 1. Controls Section (Configurazione Grafico & Indicatori)
     with st.expander("⚙️ Advanced Analysis Tools & Indicators", expanded=False):
         # Create Tabs for cleaner UI
-        tab_ind, tab_fib, tab_risk, tab_adv = st.tabs(["📉 Indicators", "🔢 Fibonacci", "⚖️ Risk Calc", "⚓ VWAP & Zones"])
+        tab_ind, tab_fib, tab_risk, tab_adv, tab_backtest = st.tabs(["📉 Indicators", "🔢 Fibonacci", "⚖️ Risk Calc", "⚓ VWAP & Zones", "📈 Backtest Strategia"])
         
         # --- TAB 1: INDICATORS ---
         with tab_ind:
@@ -462,6 +509,156 @@ elif page == "Watchlist":
                         st.rerun()
                     except:
                         st.error("Invalid input")
+
+        # --- TAB 5: BACKTEST STRATEGIA ---
+        with tab_backtest:
+            st.subheader("📈 Motore di Backtesting (Vettoriale)")
+            c_bt1, c_bt2, c_bt3, c_bt4 = st.columns([2, 1, 1, 1])
+            selected_strategy = c_bt1.selectbox("Strategia", ["Test 01 - Tripla Confluenza"])
+            capital_input = c_bt2.number_input("Capitale Iniziale (€)", value=1000.0, min_value=100.0, step=100.0)
+            tf_eval = c_bt3.selectbox("Periodo Valut.", ["1y", "2y", "5y", "max"], index=0)
+            
+            if c_bt4.button("Avvia Simulazione", width="stretch"):
+                if current_ticker:
+                    with st.spinner("Scarico dati storici massicci e calcolo Indicatori in corso..."):
+                        # 1. Fetch Dati Massivi per riscaldamento indicatori
+                        d_dict = data_engine.get_data([current_ticker], period="max", interval="1d")
+                        if current_ticker in d_dict and not d_dict[current_ticker].empty:
+                            df_bt = d_dict[current_ticker].copy()
+                            
+                            # 2. Calcoli globali (Warm Up Perfetto)
+                            df_bt = finance_logic.scan_patterns(df_bt)
+                            
+                            h_fv = valuation_engine.calculate_historical_fair_value(current_ticker)
+                            fv_bt = h_fv.iloc[-1].get("Historical_FV") if not h_fv.empty else None
+                            
+                            strategy = se.Test01Strategy()
+                            df_prep = strategy.prepare_data(df_bt)
+                            
+                            # 3. Troncamento al Periodo Selezionato dall'utente
+                            if df_prep.empty:
+                                st.warning("Errore nella preparazione matematica.")
+                                st.stop()
+                                
+                            last_date = df_prep.index.max()
+                            if tf_eval == "1y":
+                                cutoff_date = last_date - pd.Timedelta(days=365)
+                            elif tf_eval == "2y":
+                                cutoff_date = last_date - pd.Timedelta(days=730)
+                            elif tf_eval == "5y":
+                                cutoff_date = last_date - pd.Timedelta(days=1825)
+                            else:
+                                cutoff_date = df_prep.index.min()
+                            
+                            df_eval = df_prep[df_prep.index >= cutoff_date].copy()
+                            if df_eval.empty:
+                                st.error("Dati temporali insufficienti dopo il taglio locale.")
+                                st.stop()
+                                
+                            # 4. Calcolo Dinamico Fibonacci SOLO sulla finestra in analisi
+                            max_p = df_eval['High'].max()
+                            min_p = df_eval['Low'].min()
+                            diff_p = max_p - min_p
+                            f0 = max_p
+                            f50 = max_p - 0.5 * diff_p
+                            f618 = max_p - 0.618 * diff_p
+                            f786 = max_p - 0.786 * diff_p
+                            
+                            # 5. Generazione Segnali e Motore di Test sul blocco troncato
+                            df_sig = strategy.generate_signals(df_eval, fair_value=fv_bt, fibo_0=f0, fibo_50=f50, fibo_618=f618, fibo_786=f786)
+                            res = se.run_backtest(df_sig, fibo_0=f0, fibo_786=f786, capitale_iniziale=capital_input)
+                            
+                            st.session_state[f"bt_results_{current_ticker}"] = res
+                            st.session_state[f"bt_signals_{current_ticker}"] = df_sig
+                            st.session_state[f"bt_fibo_{current_ticker}"] = {
+                                "tp": f0, 
+                                "sl": f786, 
+                                "f50": f50, 
+                                "f618": f618, 
+                                "fv": fv_bt
+                            }
+                        else:
+                            st.error("Dati insufficienti per il backtest massivo.")
+            
+            # Rendering dei risultati
+            bt_key = f"bt_results_{current_ticker}"
+            if bt_key in st.session_state and st.session_state[bt_key]:
+                res = st.session_state[bt_key]
+                st.divider()
+                kb1, kb2, kb3 = st.columns(3)
+                kb1.metric("Capitale Finale", f"€{res['capitale_finale']:.2f}")
+                kb2.metric("Rendimento Netto", f"{res['rendimento_pct']:.2f}%")
+                kb3.metric("Win Rate", f"{res['win_rate']:.1f}%")
+                
+                st.caption("📈 Equity Curve (Valore del portafoglio nel tempo)")
+                st.line_chart(res['equity_curve'])
+                
+                with st.expander("📝 Log Operazioni Avanzato", expanded=False):
+                    if res['log_operazioni']:
+                        st.dataframe(pd.DataFrame(res['log_operazioni']), use_container_width=True, hide_index=True)
+                    else:
+                        st.info("Nessuna operazione di trading eseguita secondo la strategia in questo lasso di tempo.")
+
+                # --- LIVE SIGNAL DETECTION & PAPER TRADING EXECUTION ---
+                df_sig_eval = st.session_state.get(f"bt_signals_{current_ticker}")
+                fibo_data = st.session_state.get(f"bt_fibo_{current_ticker}", {"tp": 0.0, "sl": 0.0})
+                
+                if "f50" in fibo_data:
+                    fv_val = fibo_data.get('fv')
+                    fv_str = f"€{fv_val:.2f}" if fv_val is not None and not np.isnan(fv_val) else "N/A"
+                    st.info(f"🎯 **Target Ingressi Strategia**\n\nPer triggerare un setup valido, il prezzo deve rientrare nei seguenti parametri e chiudere con un pattern rialzista:\n- **Sotto il Fair Value:** {fv_str}\n- **Sotto il Fibo 50%:** €{fibo_data.get('f50', 0.0):.2f}\n- **Sopra il Fibo 61.8%:** €{fibo_data.get('f618', 0.0):.2f}")
+
+                if df_sig_eval is not None and not df_sig_eval.empty:
+                    last_row = df_sig_eval.iloc[-1]
+                    last_date = df_sig_eval.index[-1].strftime('%Y-%m-%d')
+                    
+                    if last_row.get('Buy_Signal', False) == True:
+                        st.success(f"🚨 SEGNALE ATTIVO OGGI ({last_date})! Condizione della strategia Test01 confermata. 🚨")
+                        
+                        tp_val = fibo_data["tp"]
+                        sl_val = fibo_data["sl"]
+                        entry_price = last_row.get('Close', 0.0)
+                        
+                        st.markdown(f"**Setup Operativo Suggerito**: Entry @ ~{entry_price:.2f} | Stop Loss (78.6%) @ {sl_val:.2f} | Take Profit (0%) @ {tp_val:.2f}")
+                        
+                        with st.form(key=f"paper_trade_form_{current_ticker}"):
+                            st.write("### 💻 Esegui in Paper Trading (Live Algo)")
+                            inv_amount = st.number_input("Capitale da investire (€)", value=1000.0, min_value=1.0, step=100.0)
+                            
+                            submit_trade = st.form_submit_button("Esegui Ordine Virtuale", type="primary", use_container_width=True)
+                            
+                            if submit_trade:
+                                ports = load_portfolios()
+                                algo_portfolio = ports.get("Virtual_Portfolios", {}).get("Algo_Strategia_Test_01")
+                                
+                                if algo_portfolio:
+                                    current_cash = algo_portfolio["Settings"]["Current_Cash"]
+                                    
+                                    if current_cash >= inv_amount:
+                                        # Deduce funds
+                                        algo_portfolio["Settings"]["Current_Cash"] -= inv_amount
+                                        
+                                        # Calculate shares
+                                        shares_to_buy = inv_amount / entry_price if entry_price > 0 else 0
+                                        
+                                        # Add to open positions
+                                        trade_id = f"TRADE_{current_ticker}_{last_date}"
+                                        algo_portfolio["Open_Positions"][trade_id] = {
+                                            "Ticker": current_ticker,
+                                            "Entry_Date": last_date,
+                                            "Entry_Price": entry_price,
+                                            "Shares": shares_to_buy,
+                                            "Invested_Amount": inv_amount,
+                                            "Stop_Loss": sl_val,
+                                            "Take_Profit": tp_val
+                                        }
+                                        save_portfolios(ports)
+                                        st.success(f"Ordine eseguito! {shares_to_buy:.2f} quote di {current_ticker} acquistate. Cassa residua: €{algo_portfolio['Settings']['Current_Cash']:.2f}")
+                                        st.balloons()
+                                    else:
+                                        st.error(f"Fondi Insufficienti. Cassa disponibile: €{current_cash:.2f}")
+                                else:
+                                    st.error("Errore: Il portafoglio virtuale 'Algo_Strategia_Test_01' non è stato trovato in portfolios.json!")
 
     # 2. Controls: Algorithmic Pattern Scanner
     with st.expander("🔎 Scanner Pattern Candlestick", expanded=False):
@@ -689,6 +886,9 @@ elif page == "Watchlist":
             plot_financials(fin_quart, "Trend Trimestrale")
 
     # --- CHART WITH INDICATORS ---
+    st.divider()
+    c_tog1, _ = st.columns([1, 3])
+    show_strategy_signals = c_tog1.toggle("🎯 Sovrapponi Segnali Strategia su Grafico", value=True)
     ma_fast = st.session_state.ma_fast
     ma_medium = st.session_state.ma_medium
     ma_slow = st.session_state.ma_slow
@@ -943,6 +1143,33 @@ elif page == "Watchlist":
         if not pts.empty:
             fig.add_trace(go.Scatter(x=pts.index, y=pts['Low'] * 0.98, mode='text', text='🗜️', textposition='bottom center', showlegend=False, name='Inside Bar', hoverinfo='skip'), row=1, col=1)
 
+    # --- STRATEGY ENGINE SIGNALS ---
+    if 'show_strategy_signals' in locals() and show_strategy_signals:
+        sig_key = f"bt_signals_{selected_ticker}"
+        if sig_key in st.session_state:
+            df_sig = st.session_state[sig_key]
+            # Overlay solo per la porzione di date visualizzata nel grafico corrente (che potrebbe essere filtrata da history es. 6mo)
+            df_sig_vis = df_sig.loc[df_sig.index.isin(df.index)]
+            
+            has_signals = False
+            if 'Buy_Signal' in df_sig_vis.columns:
+                buys = df_sig_vis[df_sig_vis['Buy_Signal'] == True]
+                if not buys.empty:
+                    has_signals = True
+                    fig.add_trace(go.Scatter(x=buys.index, y=buys['Low'] * 0.95, mode='text', text='🔼', textposition='bottom center', textfont=dict(color='#00FF00', size=24), showlegend=False, name='Buy Signal Strategy', hoverinfo='skip'), row=1, col=1)
+            
+            if 'Exit_Signal' in df_sig_vis.columns:
+                exits = df_sig_vis[df_sig_vis['Exit_Signal'] == True]
+                if not exits.empty:
+                    has_signals = True
+                    fig.add_trace(go.Scatter(x=exits.index, y=exits['High'] * 1.05, mode='text', text='🔽', textposition='top center', textfont=dict(color='#FF0000', size=24), showlegend=False, name='Exit Signal Strategy', hoverinfo='skip'), row=1, col=1)
+                    
+            if not has_signals:
+                st.info("ℹ️ Nessun segnale generato dalla strategia in questa porzione di tempo o non ve ne sono del tutto. (I parametri della 'Tripla Confluenza' sono molto stringenti!)")
+        else:
+            st.warning("⚠️ Per vedere i segnali, corri prima la simulazione nel tab in alto ('Backtest Strategia') cliccando su 'Avvia Simulazione'.")
+
+
 
     fig.update_layout(
         height=900, 
@@ -1166,7 +1393,7 @@ elif page == "Portfolio":
     st.title("💼 Portfolio Management")
     
     port_type = st.radio("Tipo di Portafoglio", ["💼 Reale", "🧪 Virtuale"], horizontal=True)
-    dict_key = "Real" if "Reale" in port_type else "Virtual"
+    dict_key = "Real_Portfolios" if "Reale" in port_type else "Virtual_Portfolios"
     
     c_sub, c_gest = st.columns([3, 1])
     
@@ -1181,7 +1408,11 @@ elif page == "Portfolio":
         new_acc = st.text_input("Nome Nuovo Conto")
         if st.button("Crea Nuovo Conto", width="stretch"):
             if new_acc and new_acc not in st.session_state.portfolios[dict_key]:
-                st.session_state.portfolios[dict_key][new_acc] = []
+                st.session_state.portfolios[dict_key][new_acc] = {
+                    "Descrizione": "Conto Manuale",
+                    "Open_Positions": {},
+                    "Closed_Trades": []
+                }
                 save_portfolios(st.session_state.portfolios)
                 st.rerun()
                 
@@ -1209,16 +1440,124 @@ elif page == "Portfolio":
                             "price": t_price,
                             "fees": t_fees
                         }
-                        st.session_state.portfolios[dict_key][selected_account].append(trans)
+                        st.session_state.portfolios[dict_key][selected_account]["Closed_Trades"].append(trans)
                         save_portfolios(st.session_state.portfolios)
                         st.success("Transazione aggiunta con successo!")
                         st.rerun()
                     else:
                         st.error("Compila tutti i campi obbligatori (>0)")
                         
+        # --- AUTO-ALLOCATION SCANNER ---
+        if selected_account == "Algo_Strategia_Test_01":
+            st.divider()
+            st.markdown("### 🤖 Area Algo-Advisor (Auto-Allocazione)")
+            st.caption("Esegue la strategia su tutti i ticker disponibili per la data odierna. Se trova un setup, alloca automaticamente in proporzione al fondo residuo e scala le risorse.")
+            if st.button("🚀 Esegui Scansione Globale Watchlist & Alloca Capitale", type="primary", use_container_width=True):
+                master_list = data_engine.get_master_ticker_list()
+                
+                # Chiama in causa le attuali regole di rischio
+                ports = load_portfolios()
+                algo_portfolio = ports.get("Virtual_Portfolios", {}).get("Algo_Strategia_Test_01")
+                
+                if not algo_portfolio:
+                    st.error("Conto Virtuale 'Algo_Strategia_Test_01' non configurato a livello database!")
+                else:
+                    st.info(f"Avvio Scansione Massiva Vettoriale su {len(master_list)} Asset in corso...")
+                    prog_bar = st.progress(0)
+                    
+                    strategy = se.Test01Strategy()
+                    new_trades_count = 0
+                    logs = []
+                    
+                    for idx, ticker in enumerate(master_list):
+                        prog_bar.progress((idx + 1) / len(master_list))
+                        
+                        try:
+                            # 1. Recupero Veloce CSV
+                            d_dict = data_engine.get_data([ticker], period="1y", interval="1d")
+                            if ticker not in d_dict or d_dict[ticker].empty:
+                                continue
+                            
+                            df_bt = d_dict[ticker].copy()
+                            if len(df_bt) < 30: continue
+                            
+                            # 2. Enrich: Pattern & Fair Value (Ultimo)
+                            df_bt = finance_logic.scan_patterns(df_bt)
+                            h_fv = valuation_engine.calculate_historical_fair_value(ticker)
+                            fv_bt = h_fv.iloc[-1].get("Historical_FV") if not h_fv.empty else None
+                            
+                            # 3. Preparazione Standard
+                            df_prep = strategy.prepare_data(df_bt)
+                            if df_prep.empty: continue
+                            
+                            # 4. Fib Globale (1y max window)
+                            max_p = df_prep['High'].max()
+                            min_p = df_prep['Low'].min()
+                            diff_p = max_p - min_p
+                            f0 = max_p
+                            f50 = max_p - 0.5 * diff_p
+                            f618 = max_p - 0.618 * diff_p
+                            f786 = max_p - 0.786 * diff_p
+                            
+                            # 5. Signal Engine Vettoriale (Troncato in fondo per la logica live)
+                            df_sig = strategy.generate_signals(df_prep, fair_value=fv_bt, fibo_0=f0, fibo_50=f50, fibo_618=f618, fibo_786=f786)
+                            if df_sig.empty: continue
+                            
+                            last_row = df_sig.iloc[-1]
+                            last_date = df_sig.index[-1].strftime('%Y-%m-%d')
+                            entry_price = last_row.get('Close', 0.0)
+                            
+                            # CHECK: Abbiamo un vero segnale oggi?
+                            if last_row.get('Buy_Signal', False) == True:
+                                current_cash = algo_portfolio["Settings"]["Current_Cash"]
+                                risk_pct = algo_portfolio["Settings"].get("Max_Risk_Per_Trade_Pct", 1.0)
+                                
+                                # Pos Sizer Calcolo
+                                shares, cost = finance_logic.calculate_position_size(
+                                    capital=current_cash, 
+                                    risk_pct=risk_pct, 
+                                    entry_price=entry_price, 
+                                    stop_loss=f786
+                                )
+                                
+                                if shares > 0 and cost <= current_cash:
+                                    trade_id = f"AUTO_TRADE_{ticker}_{str(datetime.datetime.now().timestamp())}"
+                                    algo_portfolio["Settings"]["Current_Cash"] -= cost
+                                    algo_portfolio["Open_Positions"][trade_id] = {
+                                        "Ticker": ticker,
+                                        "Entry_Date": last_date,
+                                        "Entry_Price": entry_price,
+                                        "Shares": shares,
+                                        "Invested_Amount": cost,
+                                        "Stop_Loss": f786,
+                                        "Take_Profit": f0
+                                    }
+                                    new_trades_count += 1
+                                    logs.append(f"🟢 **{ticker}** | Setup Generato | ✅ Acquistate {shares} quote a €{entry_price:.2f} (Costo base: €{cost:.2f})")
+                                else:
+                                    logs.append(f"🔴 **{ticker}** | Setup Generato | ❌ Segnale Ignorato: Fondi insufficienti/Risk Mngmt (Costo: €{cost:.2f}, Cash: €{current_cash:.2f})")
+                                    
+                        except Exception as e:
+                            pass # Silenziamo l'eccezione singola per procedere nel mass-scan
+                            
+                    prog_bar.empty()
+                    
+                    if new_trades_count > 0:
+                        save_portfolios(ports)
+                        st.session_state.portfolios = ports
+                        st.success(f"🎉 Scansione completata! Aperti **{new_trades_count}** nuovi trade in base ai parametri di rischio.")
+                    else:
+                        st.info("Scansione completata. Nessuna nuova entrata tattica per la giornata odierna.")
+                        
+                    with st.expander("📝 Resoconto Operazioni", expanded=True):
+                        if logs:
+                            for log in logs: st.write(log)
+                        else:
+                            st.write("Nulla da riportare. Mercato calmo.")
+
         # Visualization Holdings
         st.subheader(f"Holdings: {selected_account}")
-        transactions = st.session_state.portfolios[dict_key][selected_account]
+        transactions = st.session_state.portfolios[dict_key][selected_account].get("Closed_Trades", [])
         
         if transactions:
             holdings = {}
@@ -1409,54 +1748,35 @@ elif page == "Indici & Macro":
 
 
 # --- PAGE: CLOUD SYNC ---
-elif page == "Cloud Sync ☁️":
-    st.title("☁️ Cloud Sync Center")
+elif page == "⚙️ Impostazioni Globali":
+    st.title("⚙️ Impostazioni Globali e Manutenzione")
     st.markdown("""
-    In questa sezione puoi scaricare tutti i dati necessari per utilizzare il dashboard **completamente offline**.
-    La sincronizzazione scaricherà i prezzi storici per tutti i ticker nelle tue Watchlist, nel tuo Portfolio e per i principali indici macro.
+    Pannello di controllo per le preferenze generali della piattaforma.
+    Queste impostazioni vengono applicate in tempo reale sia all'interfaccia 
+    che al motore di sincronizzazione dati in background.
     """)
     
     with st.container(border=True):
-        st.subheader("Stato Sincronizzazione")
-        indices_dict = {
-            "US Tech (NASDAQ)": "^IXIC", "US Top 500 (S&P)": "^GSPC", "US Ind (Dow)": "^DJI", 
-            "Small Cap": "^RUT", "Volatility (VIX)": "^VIX", "Germany (DAX)": "^GDAXI", 
-            "Italy (MIB)": "FTSEMIB.MI", "Japan (Nikkei)": "^N225", "China (Shanghai)": "000001.SS", 
-            "India (Nifty)": "^NSEI", "EUR/USD": "EURUSD=X", "USD/JPY": "USDJPY=X", 
-            "Bitcoin": "BTC-USD", "Ethereum": "ETH-USD", "Gold": "GC=F", "Oil (WTI)": "CL=F"
-        }
+        st.subheader("⏱️ Intervallo di Aggiornamento Dati")
+        st.markdown(f"Attualmente impostato a: **{refresh_minutes} minuti**")
         
-        c1, c2 = st.columns([1, 1])
-        with c1:
-            st.info(f"📁 **Cache Directory:** `{data_engine.CACHE_DIR}`")
-            file_count = len([f for f in os.listdir(data_engine.CACHE_DIR) if f.endswith('.csv')])
-            st.metric("File in Cache", file_count)
-            
-        with c2:
-            st.warning("⚠️ **Nota:** Il download massivo potrebbe richiedere alcuni minuti a seconda della tua connessione.")
+        new_refresh = st.slider(
+            "Seleziona ogni quanti minuti l'app deve riscaricare i dati recenti e ricaricare la pagina:",
+            min_value=1, 
+            max_value=60, 
+            value=refresh_minutes,
+            step=1
+        )
         
-        if st.button("🚀 Avvia Sincronizzazione Globale", use_container_width=True):
-            progress_bar = st.progress(0)
-            status_text = st.empty()
-            
-            def update_progress(ratio, msg):
-                progress_bar.progress(ratio)
-                status_text.text(msg)
-                
-            with st.spinner("Sincronizzazione in corso..."):
-                try:
-                    num_tickers = data_engine.sync_all_data(
-                        st.session_state.watchlists, 
-                        st.session_state.portfolios, 
-                        indices_dict,
-                        progress_callback=update_progress
-                    )
-                    st.success(f"✅ Sincronizzazione completata! {num_tickers} strumenti aggiornati in tutti i timeframe.")
-                    st.balloons()
-                except Exception as e:
-                    st.error(f"❌ Errore durante la sincronizzazione: {e}")
-    
-    st.subheader("Dettagli Cache")
+        if st.button("Salva Impostazione", type="primary"):
+            global_settings["auto_refresh_minutes"] = new_refresh
+            save_settings(global_settings)
+            st.success(f"Impostazione salvata! La pagina si aggiornerà ogni {new_refresh} minuti.")
+            st.rerun()
+
+        st.caption("Nota: Il demone in background scaricherà aggiornamenti dai provider dati esatti al termine di questo conto alla rovescia, e Streamlit farà refresh dell'interfaccia simultaneamente.")
+        
+    st.subheader("Dati in Cache Locali")
     files = sorted([f for f in os.listdir(data_engine.CACHE_DIR) if f.endswith('.csv')], reverse=True)
     if files:
         file_df = pd.DataFrame([
@@ -1466,6 +1786,6 @@ elif page == "Cloud Sync ☁️":
         ])
         st.table(file_df)
         if len(files) > 20:
-            st.caption(f"Mostrando ultimi 20 di {len(files)} file.")
+            st.caption(f"Mostrando ultimi 20 di {len(files)} file csv.")
     else:
-        st.info("La cache è vuota.")
+        st.info("La cache CSV è vuota.")
